@@ -41,7 +41,7 @@ NORMALIZED_SCHEMA = """
 SEG_MAX_GAP_S = 1.0     # a pause longer than this starts a new segment
 SEG_MAX_LEN_S = 20.0    # hard cap so one monologue doesn't become one blob
 
-TIMEOUT = httpx.Timeout(connect=30.0, read=1800.0, write=1800.0, pool=30.0)
+TIMEOUT = httpx.Timeout(connect=30.0, read=3600.0, write=3600.0, pool=30.0)
 
 
 # ---------------------------------------------------------------- helpers
@@ -137,7 +137,11 @@ def run_elevenlabs(path, args):
     if args.keyterms:
         # Vocabulary boost for domain nouns. Format has moved before now, so a
         # rejection here must not cost the whole transcription — see retry below.
-        form["keyterms"] = json.dumps(args.keyterms)
+        # ElevenLabs wants ONE keyword per repeated form field, each < 50 chars;
+        # httpx encodes a list-valued dict entry as repeated fields. A JSON array
+        # or a comma-joined string is read as a single keyword and rejected 400
+        # ("invalid characters" / "must be less than 50 characters").
+        form["keyterms"] = [t for t in args.keyterms if len(t) < 50]
 
     def post(fields):
         with open(path, "rb") as fh:
@@ -150,7 +154,7 @@ def run_elevenlabs(path, args):
             )
 
     r = post(form)
-    if r.status_code == 422 and "keyterms" in form:
+    if r.status_code in (400, 422) and "keyterms" in form:
         print("  ! keyterms rejected by API; retrying without vocabulary boost",
               file=sys.stderr)
         form.pop("keyterms")
